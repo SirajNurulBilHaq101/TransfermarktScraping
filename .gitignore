@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------
+# Data hasil scraping & halaman yang disimpan dari Transfermarkt
+# (jangan dipush: berisi konten situs pihak ketiga & data pribadi pemain)
+# ---------------------------------------------------------------
+output/
+html/
+*.html
+*.htm
+!bookmarklet.html
+
+*.csv
+*.xlsx
+*.xls
+
+# File lock sementara Excel/Office (muncul saat file sedang dibuka)
+~$*
+
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Variabel lingkungan / rahasia
+.env
+.env.*
+
+# ---------------------------------------------------------------
+# Editor & OS
+# ---------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Pengaturan lokal Claude Code
+.claude/settings.local.json
