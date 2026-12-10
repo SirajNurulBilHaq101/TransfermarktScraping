@@ -1,0 +1,31 @@
+# Daftar klub untuk diproses sekaligus: python scrape_persija.py --clubs clubs.txt ...
+#
+# Satu klub per baris. Format yang diterima:
+#   1) URL halaman klub mana pun di Transfermarkt (cukup copy dari address bar), mis.
+#      https://www.transfermarkt.com/persija-jakarta/startseite/verein/14107
+#   2) slug dan ID klub, dipisah spasi, koma, atau titik koma, mis.
+#      persija-jakarta 14107
+#
+# Baris kosong dan teks setelah tanda # diabaikan.
+# Beberapa slug masih memakai nama lama klub di URL Transfermarkt (itu normal).
+
+# --- Super League (Liga 1) Indonesia 26/27, 18 klub ---------------------------
+# Sumber: transfermarkt.com/liga-1-indonesia/startseite/wettbewerb/IN1L (Desember 2026)
+arema-fc               12971    # Arema FC
+bali-united-fc         49425    # Bali United FC
+bhayangkara-fc         53944    # Bhayangkara Presisi Lampung FC
+borneo-fc-samarinda    50276    # Borneo FC Samarinda
+dewa-united-fc         72710    # Dewa United Banten FC
+pskc-cimahi            72750    # Garudayaksa FC
+farmel-fc              100752   # Isenmulang Kalteng FC
+putra-jombang-fc       97916    # Java United FC
+madura-united-fc       41654    # Madura United FC
+persebaya-surabaya     31444    # Persebaya Surabaya
+persib-bandung         14105    # PERSIB Bandung
+persija-jakarta        14107    # Persija Jakarta
+persijap-jepara        14108    # Persijap Jepara
+persik-kediri          14106    # Persik Kediri
+persita-tangerang      14112    # Persita Tangerang
+psim-yogyakarta        70596    # PSIM Yogyakarta
+psm-makassar           14104    # PSM Makassar
+ps-sleman              38560    # PSS Sleman

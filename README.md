@@ -6,7 +6,7 @@ lalu menyimpannya sebagai **CSV** (data mentah) dan **Excel** (siap dibaca).
 
 Data yang diambil meliputi nama, posisi, umur, kewarganegaraan, tinggi, kaki dominan,
 tanggal bergabung, klub asal, biaya transfer, kontrak, dan nilai pasar. Data bisa diambil
-untuk satu musim atau banyak musim sekaligus.
+untuk satu atau banyak musim, dan untuk satu atau banyak klub sekaligus.
 
 ---
 
@@ -21,6 +21,7 @@ untuk satu musim atau banyak musim sekaligus.
   - [B. Banyak musim dengan Ctrl+S](#b-banyak-musim-dengan-ctrls)
   - [C. Satu musim](#c-satu-musim)
   - [D. Mode online](#d-mode-online)
+- [Banyak Klub Sekaligus](#banyak-klub-sekaligus)
 - [Referensi Opsi](#referensi-opsi)
 - [Output](#output)
 - [Kolom Data](#kolom-data)
@@ -33,6 +34,8 @@ untuk satu musim atau banyak musim sekaligus.
 
 - Mengambil data dari tampilan **Detailed squad** Transfermarkt.
 - **Multi-musim:** gabungkan beberapa musim ke dalam satu dataset dengan kolom `season`.
+- **Multi-klub:** daftar klub cukup ditulis sekali di `clubs.txt` (boleh berupa URL
+  klub), lalu semua klub diproses dan digabung dalam satu perintah.
 - **Bookmarklet sekali klik:** menyimpan tabel skuad tanpa dialog Ctrl+S.
 - Membaca kolom berdasarkan nama header, sehingga tetap akurat walaupun susunan kolom
   musim lama berbeda dengan musim berjalan.
@@ -46,6 +49,7 @@ untuk satu musim atau banyak musim sekaligus.
 .
 ├── scrape_persija.py   # script utama
 ├── bookmarklet.html    # halaman untuk memasang tombol "Simpan Skuad TM"
+├── clubs.txt           # daftar klub untuk diproses sekaligus
 ├── requirements.txt    # daftar library Python
 ├── README.md
 ├── html/               # (dibuat otomatis) halaman yang disimpan manual   ┐ diabaikan
@@ -181,6 +185,64 @@ selanjutnya. Gunakan cara A, B, atau C.
 
 ---
 
+## Banyak Klub Sekaligus
+
+Tidak perlu mengetik slug dan ID klub satu per satu. Tulis daftar klub sekali di
+`clubs.txt`, lalu gunakan `--clubs clubs.txt` di setiap perintah.
+
+### 1. Isi `clubs.txt`
+
+Satu klub per baris. Cara paling mudah adalah membuka halaman klub di Transfermarkt,
+lalu **copy URL dari address bar**. Halaman klub mana pun bisa dipakai (overview, squad,
+transfer, dan lain-lain).
+
+```text
+# baris yang diawali # diabaikan
+https://www.transfermarkt.com/persija-jakarta/startseite/verein/14107
+persib-bandung 14105
+```
+
+Format yang diterima per baris:
+
+| Format | Contoh |
+|--------|--------|
+| URL klub Transfermarkt | `https://www.transfermarkt.com/persija-jakarta/startseite/verein/14107` |
+| `slug id` (dipisah spasi, koma, atau titik koma) | `persija-jakarta 14107` |
+
+### 2. Buka halaman semua klub
+
+```powershell
+python scrape_persija.py --open 5 --clubs clubs.txt
+```
+
+Tab dibuka **satu klub per giliran** (5 tab per klub), sehingga browser tidak dibanjiri
+puluhan tab. Simpan semua tab klub tersebut dengan bookmarklet, lalu tekan **Enter** di
+terminal untuk lanjut ke klub berikutnya. Tekan `Ctrl+C` untuk berhenti.
+
+### 3. Proses semua klub
+
+```powershell
+python scrape_persija.py --from-downloads --clubs clubs.txt
+```
+
+Semua klub digabung ke file `output/multi_club_players*.{csv,xlsx}`. Kolom `club` dan
+`club_id` ada di depan, dan ringkasan di Excel dipecah per klub. Untuk nama file lain,
+gunakan `--name`, misalnya `--name liga1_2026`.
+
+> Saat memproses file dengan `--html`, klub dideteksi otomatis dari isi file. Jadi
+> halaman banyak klub boleh dicampur dalam satu folder:
+> `python scrape_persija.py --html html`.
+
+### Tanpa file daftar
+
+Untuk satu atau dua klub, URL bisa langsung diberikan lewat `--club-url`:
+
+```powershell
+python scrape_persija.py --open 5 --club-url https://www.transfermarkt.com/persija-jakarta/startseite/verein/14107
+```
+
+---
+
 ## Referensi Opsi
 
 ### Sumber data
@@ -200,13 +262,21 @@ selanjutnya. Gunakan cara A, B, atau C.
 | `--html-dir FOLDER` | `html` | Folder untuk menyimpan HTML secara manual (dibuat otomatis oleh `--open`). |
 | `--season TAHUN` | musim berjalan | Tahun awal musim, misalnya `2025` untuk 25/26. Dipakai mode online, dan sebagai musim terbaru untuk `--open`/`--urls`. |
 
-### Klub & output
+### Klub
 
 | Opsi | Default | Keterangan |
 |------|---------|------------|
-| `--club-slug SLUG` | `persija-jakarta` | Slug klub di URL Transfermarkt. |
-| `--club-id ID` | `14107` | ID klub di Transfermarkt. |
+| `--clubs FILE` | – | File daftar klub, satu per baris (URL klub atau `slug id`). Lihat [Banyak Klub Sekaligus](#banyak-klub-sekaligus). |
+| `--club-url URL...` | – | Satu atau beberapa URL klub di Transfermarkt. |
+| `--club-slug SLUG` | `persib-bandung` | Slug klub, dipakai jika `--clubs`/`--club-url` tidak diberikan. |
+| `--club-id ID` | `14105` | ID klub, dipakai jika `--clubs`/`--club-url` tidak diberikan. |
+
+### Lokasi & nama file
+
+| Opsi | Default | Keterangan |
+|------|---------|------------|
 | `--out FOLDER` | `output` | Folder tujuan file hasil. |
+| `--name NAMA` | nama klub / `multi_club` | Awalan nama file output. |
 
 ### Contoh
 
@@ -217,19 +287,17 @@ python scrape_persija.py --open 5 --season 2024
 # Gabungkan file dari beberapa lokasi
 python scrape_persija.py --html html "C:\Users\nama\Downloads\tm_persija-jakarta_*.html"
 
-# Simpan hasil ke folder lain
-python scrape_persija.py --from-downloads --out hasil_riset
+# Semua klub di clubs.txt, hasil disimpan dengan nama dan folder sendiri
+python scrape_persija.py --from-downloads --clubs clubs.txt --name liga1 --out hasil_riset
 ```
-
-> **Klub lain:** ambil slug dan ID dari URL klub di Transfermarkt, dengan pola
-> `transfermarkt.com/<club-slug>/startseite/verein/<club-id>`, lalu isi `--club-slug` dan
-> `--club-id`. Nama file output mengikuti nama klub.
 
 ---
 
 ## Output
 
-Semua file disimpan di folder `output/`. Hasil sebelumnya akan ditimpa.
+Semua file disimpan di folder `output/`. Hasil sebelumnya dengan nama yang sama akan
+ditimpa. Awalan nama file adalah nama klub (contoh di bawah), atau `multi_club` jika
+datanya berisi lebih dari satu klub. Awalan ini bisa diganti dengan `--name`.
 
 | File | Kegunaan |
 |------|----------|
@@ -241,21 +309,22 @@ Sheet di file Excel:
 
 | Sheet | Isi |
 |-------|-----|
-| **Pemain** | Seluruh data pemain dari semua musim. |
-| **Ringkasan** | Per musim dan posisi: jumlah pemain, rata-rata umur, total nilai pasar. |
-| **Per Musim** | Per musim: jumlah pemain, rata-rata umur, total nilai pasar, jumlah pemain asing. |
+| **Pemain** | Seluruh data pemain dari semua klub dan musim. |
+| **Ringkasan** | Per klub, musim, dan posisi: jumlah pemain, rata-rata umur, total nilai pasar. |
+| **Per Musim** | Per klub dan musim: jumlah pemain, rata-rata umur, total nilai pasar, jumlah pemain asing. |
 
 ---
 
 ## Kolom Data
 
-Urutan data: musim terbaru dulu, lalu nomor punggung. Tanggal di CSV berformat ISO
+Urutan data: klub (A–Z), musim terbaru dulu, lalu nomor punggung. Tanggal di CSV berformat ISO
 (`YYYY-MM-DD`). Nilai kosong di Transfermarkt (`-` atau `?`) disimpan sebagai sel kosong.
 
 ### Identitas
 
 | Kolom CSV | Kolom Excel | Contoh |
 |-----------|-------------|--------|
+| `club` | Klub | `Persija Jakarta` |
 | `season` | Musim | `26/27` |
 | `shirt_number` | No. | `23` |
 | `player_id` | ID Pemain | `506141` |
@@ -293,7 +362,7 @@ Urutan data: musim terbaru dulu, lalu nomor punggung. Tanggal di CSV berformat I
 |-----------|-------------|--------|
 | `market_value` | Nilai Pasar | `€450.0K` |
 | `market_value_eur` | Nilai Pasar (EUR) | `450000` |
-| `club` | Klub | `Persija Jakarta` |
+| `club_id` | ID Klub | `14107` |
 | `scraped_at` | Diambil Pada | `2026-12-10 06:09:22` |
 
 ### Catatan tentang data
@@ -339,9 +408,15 @@ skuad (`.../kader/verein/.../plus/1`), tunggu sampai tabel tampil, lalu klik lag
 
 #### `--from-downloads` tidak menemukan file
 
-Pastikan file berawalan `tm_persija-jakarta_` dan ada di folder Downloads default. Jika
+Pastikan file berawalan `tm_<slug-klub>_` (misalnya `tm_persija-jakarta_`) dan ada di
+folder Downloads default. Pastikan juga klub tersebut ada di daftar `--clubs`. Jika
 browser menyimpan unduhan ke folder lain, gunakan `--html` dengan path folder tersebut,
 misalnya `--html "D:\Unduhan\tm_*.html"`.
+
+#### `clubs.txt baris N: Format baris tidak dikenali`
+
+Baris tersebut bukan URL klub Transfermarkt dan bukan format `slug id`. Periksa apakah
+ID klub (angka) ikut ditulis.
 
 ---
 

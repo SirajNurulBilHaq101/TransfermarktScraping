@@ -127,13 +127,31 @@ def column_map(table) -> dict[str, int]:
     return mapping
 
 
+CLUB_URL_RE = re.compile(r"transfermarkt\.[a-z.]+/([\w-]+)/[\w-]+/verein/(\d+)", re.I)
+
+
+def detect_page_url(soup: BeautifulSoup, html: str) -> str | None:
+    """Cari URL asli halaman: tag canonical/og:url (Ctrl+S) atau komentar URL (bookmarklet)."""
+    tag = soup.select_one('link[rel="canonical"]')
+    if tag and tag.get("href"):
+        return tag["href"]
+    tag = soup.select_one('meta[property="og:url"]')
+    if tag and tag.get("content"):
+        return tag["content"]
+    m = re.search(r"<!--\s*(?:saved from url=\(\d+\))?\s*(https?://[^\s>]+)", html[:5000])
+    return m.group(1) if m else None
+
+
 def parse_squad(html: str) -> tuple[list[dict], dict]:
     soup = BeautifulSoup(html, "lxml")
 
     title = clean(soup.title.get_text()) if soup.title else ""
     season_match = re.search(r"(\d{2}/\d{2})", title or "")
+    url_match = CLUB_URL_RE.search(detect_page_url(soup, html) or "")
     meta = {
         "club": clean(title.split(" - ")[0]) if title else None,
+        "club_slug": url_match.group(1) if url_match else None,
+        "club_id": url_match.group(2) if url_match else None,
         "season": season_match.group(1) if season_match else None,
     }
 
@@ -244,6 +262,7 @@ def parse_squad(html: str) -> tuple[list[dict], dict]:
                 "market_value": mv_raw,
                 "market_value_eur": parse_money(mv_raw),
                 "club": meta["club"],
+                "club_id": meta["club_id"],
                 "season": meta["season"],
                 "profile_url": BASE_URL + href if href else None,
                 "scraped_at": scraped_at,
@@ -278,6 +297,7 @@ EXCEL_HEADERS = {
     "market_value": "Nilai Pasar",
     "market_value_eur": "Nilai Pasar (EUR)",
     "club": "Klub",
+    "club_id": "ID Klub",
     "season": "Musim",
     "profile_url": "URL Profil",
     "scraped_at": "Diambil Pada",
@@ -345,12 +365,12 @@ def save_excel(df: pd.DataFrame, path: Path) -> None:
             width = min(max(len(v) for v in values) + 2, 50)
             ws.column_dimensions[get_column_letter(i)].width = width
 
-        ws.freeze_panes = "E2"  # kunci header + kolom Musim/No/ID/Nama
+        ws.freeze_panes = "F2"  # kunci header + kolom Klub/Musim/No/ID/Nama
         ws.auto_filter.ref = ws.dimensions
 
         # sheet ringkasan per musim & posisi
         summary = (
-            df.groupby(["season", "position"], dropna=False, sort=False)
+            df.groupby(["club", "season", "position"], dropna=False, sort=False)
             .agg(
                 jumlah_pemain=("name", "count"),
                 rata_umur=("age", "mean"),
@@ -360,6 +380,7 @@ def save_excel(df: pd.DataFrame, path: Path) -> None:
             .reset_index()
             .rename(
                 columns={
+                    "club": "Klub",
                     "season": "Musim",
                     "position": "Posisi",
                     "jumlah_pemain": "Jumlah Pemain",
@@ -374,17 +395,17 @@ def save_excel(df: pd.DataFrame, path: Path) -> None:
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center")
-        for row in ws2.iter_rows(min_row=2, min_col=5, max_col=5):
+        for row in ws2.iter_rows(min_row=2, min_col=6, max_col=6):
             for cell in row:
                 cell.number_format = '"€"#,##0'
-        for col, w in zip("ABCDE", (10, 28, 15, 16, 24)):
+        for col, w in zip("ABCDEF", (26, 10, 28, 15, 16, 24)):
             ws2.column_dimensions[col].width = w
         ws2.freeze_panes = "A2"
         ws2.auto_filter.ref = ws2.dimensions
 
         # sheet ringkasan total per musim
         per_season = (
-            df.groupby("season", sort=False)
+            df.groupby(["club", "season"], dropna=False, sort=False)
             .agg(
                 jumlah_pemain=("name", "count"),
                 rata_umur=("age", "mean"),
@@ -395,6 +416,7 @@ def save_excel(df: pd.DataFrame, path: Path) -> None:
             .reset_index()
             .rename(
                 columns={
+                    "club": "Klub",
                     "season": "Musim",
                     "jumlah_pemain": "Jumlah Pemain",
                     "rata_umur": "Rata-rata Umur",
@@ -409,11 +431,13 @@ def save_excel(df: pd.DataFrame, path: Path) -> None:
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center")
-        for row in ws3.iter_rows(min_row=2, min_col=4, max_col=4):
+        for row in ws3.iter_rows(min_row=2, min_col=5, max_col=5):
             for cell in row:
                 cell.number_format = '"€"#,##0'
-        for col, w in zip("ABCDE", (10, 15, 16, 24, 14)):
+        for col, w in zip("ABCDEF", (26, 10, 15, 16, 24, 14)):
             ws3.column_dimensions[col].width = w
+        ws3.freeze_panes = "A2"
+        ws3.auto_filter.ref = ws3.dimensions
 
 
 # --------------------------------------------------------------------------- #
@@ -434,6 +458,43 @@ def collect_html_files(paths: list[str]) -> list[Path]:
     return list(dict.fromkeys(f.resolve() for f in files))
 
 
+def parse_club_line(line: str) -> tuple[str, int] | None:
+    """Baca satu baris daftar klub: URL Transfermarkt, 'slug id', 'slug,id', atau 'slug;id'."""
+    line = line.split("#", 1)[0].strip()
+    if not line:
+        return None
+    m = CLUB_URL_RE.search(line)
+    if m:
+        return m.group(1), int(m.group(2))
+    parts = re.split(r"[\s,;]+", line)
+    if len(parts) >= 2 and parts[1].isdigit():
+        return parts[0], int(parts[1])
+    raise ValueError(f"Format baris tidak dikenali: {line!r}")
+
+
+def load_clubs(args) -> list[tuple[str, int]]:
+    """Kumpulkan daftar klub dari --clubs (file) dan --club-url; jika kosong, pakai --club-slug/--club-id."""
+    clubs: list[tuple[str, int]] = []
+    if args.clubs:
+        path = Path(args.clubs)
+        if not path.is_file():
+            sys.exit(f"[!] File daftar klub tidak ditemukan: {path}")
+        for no, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+            try:
+                club = parse_club_line(line)
+            except ValueError as e:
+                sys.exit(f"[!] {path.name} baris {no}: {e}")
+            if club:
+                clubs.append(club)
+    for url in args.club_url or []:
+        club = parse_club_line(url)
+        if club:
+            clubs.append(club)
+    if not clubs:
+        clubs = [(args.club_slug, args.club_id)]
+    return list(dict.fromkeys(clubs))  # buang duplikat, pertahankan urutan
+
+
 def season_urls(club_slug: str, club_id: int, n: int, latest: int) -> list[tuple[str, str]]:
     """[(label musim, url), ...] untuk N musim terakhir, terbaru dulu."""
     return [
@@ -442,26 +503,39 @@ def season_urls(club_slug: str, club_id: int, n: int, latest: int) -> list[tuple
     ]
 
 
-def print_season_urls(urls: list[tuple[str, str]]) -> None:
-    print("Buka URL berikut di browser, lalu simpan (Ctrl+S) ke satu folder, mis. 'html/':\n")
-    for season, url in urls:
-        print(f"  {season}  {url}")
+def print_season_urls(urls_by_club: dict[str, list[tuple[str, str]]]) -> None:
+    print("Buka URL berikut di browser, lalu simpan (Ctrl+S) ke satu folder, mis. 'html/':")
+    for slug, urls in urls_by_club.items():
+        print(f"\n  [{slug}]")
+        for season, url in urls:
+            print(f"    {season}  {url}")
     print("\nLalu jalankan:  python scrape_persija.py --html html")
 
 
-def open_season_urls(urls: list[tuple[str, str]], html_dir: Path) -> None:
-    """Buka tiap halaman musim sebagai tab di browser default milik pengguna."""
+def open_season_urls(urls_by_club: dict[str, list[tuple[str, str]]], html_dir: Path, from_downloads_cmd: str) -> None:
+    """Buka halaman tiap musim sebagai tab di browser default, satu klub per giliran."""
     html_dir.mkdir(parents=True, exist_ok=True)
-    for i, (season, url) in enumerate(urls):
-        print(f"[i] Membuka {season}: {url}")
-        # tab pertama di jendela baru, sisanya sebagai tab di jendela yang sama
-        webbrowser.open(url, new=1 if i == 0 else 2)
-        time.sleep(1.5)  # jeda kecil agar browser sempat membuka tiap tab
+    items = list(urls_by_club.items())
+    total_tabs = 0
+    for c, (slug, urls) in enumerate(items, start=1):
+        print(f"\n[{c}/{len(items)}] {slug}")
+        for i, (season, url) in enumerate(urls):
+            print(f"[i] Membuka {season}: {url}")
+            # tab pertama di jendela baru, sisanya sebagai tab di jendela yang sama
+            webbrowser.open(url, new=1 if i == 0 else 2)
+            time.sleep(1.5)  # jeda kecil agar browser sempat membuka tiap tab
+        total_tabs += len(urls)
+        if c < len(items):
+            # jeda per klub agar tidak membuka puluhan tab sekaligus
+            input(
+                f"    Simpan {len(urls)} tab di atas, lalu tekan Enter untuk lanjut ke "
+                f"{items[c][0]} (Ctrl+C untuk berhenti)... "
+            )
     print(
-        f"\n[OK] {len(urls)} tab dibuka di browser Anda. Di setiap tab, tunggu halaman selesai dimuat, lalu:\n"
+        f"\n[OK] {total_tabs} tab dibuka di browser Anda. Di setiap tab, tunggu halaman selesai dimuat, lalu:\n"
         "\n"
         "  Cara cepat  : klik bookmark 'Simpan Skuad TM' (pasang dari bookmarklet.html),\n"
-        "                lalu jalankan:  python scrape_persija.py --from-downloads\n"
+        f"                lalu jalankan:  {from_downloads_cmd}\n"
         "\n"
         "  Cara manual : Ctrl+S -> 'Webpage, HTML only' -> simpan ke folder:\n"
         f"                {html_dir.resolve()}\n"
@@ -481,8 +555,8 @@ def main() -> None:
         nargs="+",
         help="File HTML, folder berisi file HTML, atau pola glob (boleh lebih dari satu)",
     )
-    ap.add_argument("--club-slug", default="persija-jakarta")
-    ap.add_argument("--club-id", type=int, default=14107)
+    ap.add_argument("--club-slug", default="persib-bandung")
+    ap.add_argument("--club-id", type=int, default=14105)
     ap.add_argument("--season", type=int, help="Tahun awal musim, mis. 2026 untuk 26/27")
     ap.add_argument(
         "--urls",
@@ -506,25 +580,53 @@ def main() -> None:
         action="store_true",
         help="Proses file tm_<club-slug>_*.html hasil bookmarklet di folder Downloads",
     )
+    ap.add_argument(
+        "--clubs",
+        metavar="FILE",
+        help="File daftar klub (satu klub per baris: URL Transfermarkt atau 'slug id')",
+    )
+    ap.add_argument(
+        "--club-url",
+        nargs="+",
+        metavar="URL",
+        help="Satu atau beberapa URL klub di Transfermarkt (alternatif --club-slug/--club-id)",
+    )
+    ap.add_argument(
+        "--name",
+        help="Awalan nama file output (default: nama klub, atau 'multi_club' jika lebih dari satu)",
+    )
     ap.add_argument("--out", default="output", help="Folder output")
     args = ap.parse_args()
 
+    clubs = load_clubs(args)
+    if len(clubs) > 1:
+        print(f"[i] {len(clubs)} klub: {', '.join(slug for slug, _ in clubs)}")
+
     if args.from_downloads:
-        pattern = str(Path.home() / "Downloads" / f"tm_{args.club_slug}_*.htm*")
-        print(f"[i] Mencari file bookmarklet: {pattern}")
-        args.html = (args.html or []) + [pattern]
+        downloads = Path.home() / "Downloads"
+        patterns = [str(downloads / f"tm_{slug}_*.htm*") for slug, _ in clubs]
+        print(f"[i] Mencari file bookmarklet di {downloads} untuk {len(clubs)} klub")
+        args.html = (args.html or []) + patterns
 
     if args.urls or args.open:
         latest = args.season or default_latest_season()
-        urls = season_urls(args.club_slug, args.club_id, args.urls or args.open, latest)
+        n = args.urls or args.open
+        urls_by_club = {slug: season_urls(slug, cid, n, latest) for slug, cid in clubs}
         if args.open:
-            open_season_urls(urls, Path(args.html_dir))
+            # perintah lanjutan memakai sumber klub yang sama dengan perintah ini
+            cmd = "python scrape_persija.py --from-downloads"
+            if args.clubs:
+                cmd += f' --clubs "{args.clubs}"'
+            if args.club_url:
+                cmd += " --club-url " + " ".join(args.club_url)
+            if not (args.clubs or args.club_url):
+                cmd += f" --club-slug {args.club_slug} --club-id {args.club_id}"
+            open_season_urls(urls_by_club, Path(args.html_dir), cmd)
         else:
-            print_season_urls(urls)
+            print_season_urls(urls_by_club)
         return
 
     all_players: list[dict] = []
-    club = None
     if args.html:
         files = collect_html_files(args.html)
         if not files:
@@ -535,12 +637,12 @@ def main() -> None:
             except ValueError as e:
                 print(f"[!] {f.name}: {e}")
                 continue
-            print(f"[i] {f.name}: {len(players)} pemain, musim {meta.get('season')}")
+            print(f"[i] {f.name}: {meta.get('club')}, musim {meta.get('season')}, {len(players)} pemain")
             all_players += players
-            club = club or meta.get("club")
     else:
-        players, meta = parse_squad(fetch_html(build_url(args.club_slug, args.club_id, args.season)))
-        all_players, club = players, meta.get("club")
+        for slug, cid in clubs:
+            players, _ = parse_squad(fetch_html(build_url(slug, cid, args.season)))
+            all_players += players
 
     if not all_players:
         sys.exit("[!] Tidak ada pemain yang ter-parse. Cek kembali file/halaman HTML-nya.")
@@ -549,20 +651,28 @@ def main() -> None:
     for col in ("transfer_fee_eur", "market_value_eur"):
         df[col] = df[col].round().astype("Int64")  # 450000 bukan 450000.0
 
-    # file musim yang sama disimpan dua kali -> ambil sekali saja
+    # file yang sama disimpan dua kali -> ambil sekali saja
     before = len(df)
-    df = df.drop_duplicates(subset=["season", "player_id"], keep="first")
+    df = df.drop_duplicates(subset=["club", "season", "player_id"], keep="first")
     if len(df) < before:
-        print(f"[i] {before - len(df)} baris duplikat (musim + pemain sama) dibuang")
+        print(f"[i] {before - len(df)} baris duplikat (klub + musim + pemain sama) dibuang")
 
-    # urutkan: musim terbaru dulu, lalu nomor punggung; kolom musim di depan
+    # urutkan: klub, musim terbaru dulu, lalu nomor punggung; kolom klub & musim di depan
     df["_num"] = pd.to_numeric(df["shirt_number"], errors="coerce")
-    df = df.sort_values(["season", "_num"], ascending=[False, True]).drop(columns="_num")
-    df = df[["season"] + [c for c in df.columns if c != "season"]].reset_index(drop=True)
+    df = df.sort_values(["club", "season", "_num"], ascending=[True, False, True]).drop(columns="_num")
+    front = ["club", "season"]
+    df = df[front + [c for c in df.columns if c not in front]].reset_index(drop=True)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    prefix = (club or args.club_slug).lower().replace(" ", "_")
+    club_names = df["club"].dropna().unique()
+    if args.name:
+        prefix = args.name
+    elif len(club_names) == 1:
+        prefix = club_names[0]
+    else:
+        prefix = "multi_club"
+    prefix = re.sub(r"[^\w-]+", "_", prefix.lower()).strip("_")
     csv_path = out_dir / f"{prefix}_players_raw.csv"
     csv_excel_path = out_dir / f"{prefix}_players_raw_excel.csv"
     xlsx_path = out_dir / f"{prefix}_players.xlsx"
@@ -577,8 +687,10 @@ def main() -> None:
             "    File tersebut kemungkinan sedang dibuka di Excel. Tutup dulu, lalu jalankan ulang.\n"
         )
 
-    seasons = ", ".join(df["season"].dropna().unique())
-    print(f"[OK] {len(df)} baris | klub: {club} | musim: {seasons}")
+    seasons = ", ".join(sorted(df["season"].dropna().unique(), reverse=True))
+    print(f"[OK] {len(df)} baris | {len(club_names)} klub | musim: {seasons}")
+    for name, n in df.groupby("club").size().items():
+        print(f"     - {name}: {n} baris")
     print(f"[OK] CSV  : {csv_path.resolve()}")
     print(f"[OK] CSV (Excel ';'): {csv_excel_path.resolve()}")
     print(f"[OK] Excel: {xlsx_path.resolve()}")
